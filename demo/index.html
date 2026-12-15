@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore permutation flow-shop scheduling. Optimize a job order, compare makespans and inspect or export the machine timeline.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Flow Shop · Scheduling lab</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./" aria-label="Flow Shop demo home">
+        <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+          <rect width="30" height="30" rx="7" fill="#183e37"/>
+          <path d="M6 8h9v3H6zm5 6h11v3H11zm6 6h7v3h-7z" fill="#bae6cd"/>
+          <circle cx="7.5" cy="15.5" r="1.5" fill="#f6a971"/>
+        </svg>
+        <span>Flow Shop</span>
+      </a>
+      <a class="source" href="https://github.com/kyle0518/flowshop-scheduling">Source and Python CLI <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <p class="eyebrow">OPERATIONS RESEARCH / INTERACTIVE LAB</p>
+        <h1 id="title">One order.<br><em>Less waiting.</em></h1>
+        <p>Every job travels through the same machines in the same order. Find a job sequence that gets the whole workshop finished sooner.</p>
+      </div>
+      <div class="rule">
+        <strong>Job and machine both free?</strong>
+        <span>Start the next operation. The final finish time is the <b>makespan</b>.</span>
+      </div>
+    </section>
+    <noscript>Enable JavaScript to solve and export a schedule. The demo does not send your data anywhere.</noscript>
+    <div class="workspace">
+      <section class="editor card" aria-labelledby="controls">
+        <h2 id="controls">Set up a run</h2>
+        <form id="setup">
+          <label for="preset">Processing times</label>
+          <select id="preset">
+            <option value="bench">Repair bench · 5 jobs × 3 machines</option>
+            <option value="print" selected>Print studio · 10 jobs × 4 machines</option>
+            <option value="custom">Custom grid</option>
+          </select>
+          <p id="presetNote" class="hint" aria-live="polite">Ten jobs share plate-making, print, drying and finishing.</p>
+          <details id="gridDetails">
+            <summary>View or edit times</summary>
+            <label for="grid" class="sr-only">Processing times, one row per machine</label>
+            <textarea id="grid" rows="5" spellcheck="false" wrap="off" aria-describedby="gridHint" maxlength="16000"></textarea>
+            <p id="gridHint" class="hint">One row per machine, one whole number per job. Commas or spaces. Up to 16 jobs × 8 machines; times 0–999.</p>
+          </details>
+          <label for="method">Solver</label>
+          <select id="method">
+            <option value="sa" selected>Simulated annealing</option>
+            <option value="neh">NEH heuristic</option>
+            <option value="exact">Exact enumeration · up to 8 jobs</option>
+          </select>
+          <p class="hint" id="methodNote">Start with the NEH order; try seeded job swaps while cooling.</p>
+          <fieldset id="settings">
+            <legend class="sr-only">Simulated annealing settings</legend>
+            <label>Seed<input type="number" id="seed" min="0" max="4294967295" required step="1" value="7"></label>
+            <label>Swap budget<input type="number" id="budget" min="1" max="40000" step="1" required value="4000"></label>
+            <label>Starting temperature<input type="number" id="temperature" min="0.1" max="5000" step="any" required value="24"></label>
+          </fieldset>
+          <div class="run-actions">
+            <button class="run" id="solve" type="submit">Solve schedule <span aria-hidden="true">→</span></button>
+            <button id="cancel" type="button" hidden>Cancel</button>
+          </div>
+          <p id="status" class="hint" role="status" aria-live="polite">Ready to solve locally.</p>
+          <p id="error" role="alert" hidden></p>
+        </form>
+      </section>
+      <section class="results card" aria-labelledby="resultTitle" id="results">
+        <div class="result-head">
+          <div>
+            <p class="eyebrow">SHOP FLOOR / EARLIEST START</p>
+            <h2 id="resultTitle">Machine timeline</h2>
+            <p class="hint" id="instanceLabel"></p>
+          </div>
+          <button type="button" id="csv" class="subtle" disabled>Download CSV</button>
+        </div>
+        <p id="stale" class="hint">Showing the previous run. Solve again to update the timeline or export.</p>
+        <div class="scores" id="scores" hidden>
+          <div class="primary-score"><span id="resultLabel">Makespan</span><b id="makespan">—</b><small id="certificate">time units</small></div>
+          <div><span>Original order</span><b id="originalScore">—</b><small id="savings">Baseline</small></div>
+          <div><span>NEH baseline</span><b id="nehScore">—</b><small id="nehDelta">Heuristic</small></div>
+        </div>
+        <div id="waiting" class="waiting">Solve an instance to see every operation on the machine timeline.</div>
+        <div id="visual" hidden>
+          <div class="compare">
+            <div class="tabs" role="group" aria-label="Schedule shown in chart">
+              <button type="button" data-view="result" aria-pressed="true">Result</button>
+              <button type="button" data-view="baseline" aria-pressed="false">NEH</button>
+              <button type="button" data-view="natural" aria-pressed="false">Original</button>
+            </div>
+            <p class="hint" id="comparison"></p>
+          </div>
+          <div class="chart-scroll" tabindex="0" aria-label="Scrollable machine timeline">
+            <svg id="chart" role="img" aria-label="Schedule timeline with a lane per machine"></svg>
+          </div>
+          <p class="hint chart-hint">Scroll sideways on small screens. Select a job to trace it through all machines.</p>
+          <div class="job-line" id="order" role="group" aria-label="Current job order"></div>
+          <p class="inspect" id="inspect" role="status">Select an operation or job to inspect its start and finish.</p>
+          <details id="operationDetails">
+            <summary>Read operation table</summary>
+            <div class="table-scroll" tabindex="0" aria-label="Scrollable operation table">
+              <table class="operations">
+                <caption class="sr-only">Current schedule in processing order. Job and machine labels are one-based in the interface.</caption>
+                <thead><tr><th scope="col">Position</th><th scope="col">Job</th><th scope="col">Machine</th><th scope="col">Start</th><th scope="col">Duration</th><th scope="col">Finish</th></tr></thead>
+                <tbody id="operationRows"></tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </section>
+    </div>
+    <section class="notes card">
+      <div><h2>Three ways to solve</h2><p><strong>NEH:</strong> sort jobs by total processing time and choose their best insertion. <strong>SA:</strong> start at NEH and try seeded swaps. <strong>Exact:</strong> test every order for up to eight jobs.</p></div>
+      <div><h2>Read the comparison</h2><p>Result, NEH and original order share a time scale. A heuristic is not an optimality guarantee. A solution at the workload lower bound, or from exact search, is certified optimal.</p></div>
+    </section>
+    <footer id="about">Original synthetic examples. Runs in this tab with no data uploads, account or analytics.</footer>
+  </main>
+</body>
+</html>

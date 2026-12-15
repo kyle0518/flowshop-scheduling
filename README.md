@@ -16,6 +16,55 @@ Solving**, NTNU, spring 2024. The original coursework entry points
 [Random search ranges and metrics](docs/CLI.md#random-search) ·
 [CSV formats](docs/CLI.md#csv-exports)
 
+## Try the browser demo locally
+
+Inspect a machine-by-machine Gantt chart, compare schedules on the same
+time axis, and download the operations as CSV. The page starts with
+**Print studio**, an original synthetic 10-job, 4-machine instance. The
+default seed **7**, **4,000 swaps** and starting temperature **24** produce
+a makespan of **168**. The original order takes **213**, and NEH takes **172**.
+
+1. Use **Result**, **NEH**, and **Original** above the chart to switch schedules.
+2. Click a job chip (or Tab to it and press Space) to follow it through every
+   machine. Click a bar to inspect one operation, or open **Read operation table**.
+   On a phone, swipe horizontally within the chart.
+3. Choose **Repair bench** and **Exact enumeration**, then **Solve schedule**.
+   Its optimum is **38** after checking 5! = 120 permutations. To try your
+   own data, choose **Custom grid**: one row per machine, one integer time
+   per job. Enter spaces or commas between times.
+4. **Download CSV** exports the displayed schedule. Job and machine labels
+   in the app start at 1; CSV job and machine IDs use the same zero-based
+   numbering and columns as the Python export.
+
+Build with Node.js 22+ and serve with Python 3 (or another static HTTP
+server). No npm installation, API key, or Python solver is required to play.
+
+```sh
+node build-pages.mjs
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
+```
+
+Open [the local demo](http://127.0.0.1:8000/). The Web Worker requires
+HTTP, so don't open the HTML file directly. Use a fresh output directory
+when rebuilding: `node build-pages.mjs preview`. The builder packages just
+five browser files, including the two synthetic examples coded in the
+solver. No benchmark datasets, logs, native binaries or external services.
+
+| Demo setting | Meaning and limits |
+| --- | --- |
+| Processing grid | 1–16 jobs × 1–8 machines; integer durations 0–999. |
+| NEH | In decreasing order of total processing time, insert each job at the position with lowest partial makespan. Ties are deterministic. |
+| Simulated annealing | Begin at NEH, propose two-position swaps, and keep the best visited order. Temperature cools geometrically to 1% of its initial value. |
+| Seed, swaps, temperature | Unsigned 32-bit seed, 1–40,000 swaps, initial temperature 0.1–5,000. SA evaluations count the initial order plus proposed swaps, separately from the NEH baseline. |
+| Exact enumeration | Available only up to 8 jobs (at most 40,320 complete orders). |
+| Lower bound | Maximum total processing time of any machine or any individual job. A schedule that attains this bound is optimal; other heuristic results are not certified. |
+
+The demo and CLI use the same earliest-start recurrence and CSV format,
+verified for the same job orders. The browser uses a different random
+generator, initialization and cooling schedule; the same seed does not
+mean the same search as `hw1.py`. Web inputs stay in the open tab.
+
+
 ## Run a first experiment
 
 Use Python 3.10+ (tested with 3.12). No compiler or GPU is needed. From a
@@ -121,6 +170,28 @@ To measure solver overhead without a compiler, run `python benchmark.py`
 **before** building the C library. See the [workloads and example
 measurements](docs/CLI.md#measuring-solver-overhead) for what the timing
 includes and how to compare revisions.
+
+### Verify or publish the demo
+
+```sh
+node --test tests/demo.test.mjs
+python tests/check_demo_parity.py
+python -m pip install playwright==1.62.0
+python -m playwright install chromium
+python tests/demo_browser.py  # build dist/ first
+```
+
+Node tests check bounds, exactness, reproducibility, and the static
+allowlist. The parity suite compares makespan and every CSV byte for 210
+browser-generated schedules on 25 original or generated small inputs with
+the Python evaluator. Chromium tests the packaged app under a subpath at
+desktop and mobile sizes. Use `CHROMIUM_PATH` with an existing Chromium.
+
+For a release, set **Settings → Pages → Source** to **GitHub Actions**,
+then manually run [Verify and publish Flow Shop demo](.github/workflows/pages.yml)
+on `main`. The build uses read-only repository permissions and deploys only
+`dist/` after the complete suite passes. Regular pushes do not deploy.
+
 
 ## Contributing
 
