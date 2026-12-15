@@ -1,5 +1,7 @@
 # Permutation flowshop scheduling
 
+**[Live Demo →](https://kyle0518.github.io/flowshop-scheduling/)** · Solve a sample, compare job orders, and download the schedule.
+
 Find a job order that finishes as early as possible on a series of machines.
 Compare simulated annealing (SA) and a memetic algorithm (MA), or sample SA
 settings and rank them by their best, mean or worst run. Export a CSV
