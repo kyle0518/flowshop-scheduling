@@ -1,7 +1,33 @@
+from contextlib import contextmanager
+import csv
 import ctypes
 from pathlib import Path
 
 import numpy as np
+
+
+def positive_int(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+        raise ValueError(f"{name} must be a positive integer")
+
+
+def check_output(path):
+    if path is not None and Path(path).exists():
+        raise FileExistsError(f"Refusing to overwrite {path}")
+
+
+@contextmanager
+def csv_output(path, header):
+    """Stream rows to a new file. Exclusive creation also covers races after preflight."""
+    if path is None:
+        yield None
+        return
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("x", encoding="utf-8", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(header)
+        yield writer.writerow
 
 
 class PFSProblem:
@@ -48,12 +74,16 @@ class PFSProblem:
     def sol_length(self):
         return self.num_jobs
 
-    def evaluate(self, sol):
-        """Return the completion time of the last job on the last machine."""
+    def _validated_order(self, sol):
         order = np.asarray(sol.sol)
         if (order.shape != (self.num_jobs,) or order.dtype.kind not in "iu"
                 or set(order.tolist()) != self._jobs):
             raise ValueError("Solution must be a permutation of all zero-based job IDs")
+        return order
+
+    def evaluate(self, sol):
+        """Return the completion time of the last job on the last machine."""
+        order = self._validated_order(sol)
         if self.lib is not None:
             makespan = self.lib.evaluate(
                 np.ascontiguousarray(order, dtype=np.int64), self._row_ptrs,
@@ -64,13 +94,24 @@ class PFSProblem:
             return makespan
         return self._evaluate_python(order)
 
-    def _evaluate_python(self, order):
+    def write_schedule(self, sol, path):
+        """Write one earliest-start operation per row and return the makespan."""
+        order = self._validated_order(sol)
+        header = ("position", "job", "machine", "start", "duration", "finish")
+        with csv_output(path, header) as emit:
+            return self._evaluate_python(order, emit)
+
+    def _evaluate_python(self, order, emit=None):
         finish = [0] * self.num_machines
-        for job in order:
+        for position, job in enumerate(order, start=1):
             previous = 0
             for machine, duration in enumerate(self._times_by_job[job]):
-                previous = max(previous, finish[machine]) + duration
+                # A job and its next machine must both be free before starting.
+                start = previous if previous > finish[machine] else finish[machine]
+                previous = start + duration
                 finish[machine] = previous
+                if emit is not None:
+                    emit((position, job, machine, start, duration, previous))
         return finish[-1]
 
 

@@ -1,13 +1,51 @@
 from datetime import datetime
 from pathlib import Path
-from typing import Union
+from typing import NamedTuple, Union
 
 import fire
 import numpy as np
 from tqdm.auto import tqdm
 
-from utils import PFSProblem
+from utils import PFSProblem, Solution, check_output, positive_int
 from SimulatedAnnealing import SimulatedAnnealing
+
+
+class TrialSummary(NamedTuple):
+    best: Solution
+    avg: float
+    worst: Solution
+    mean_ffe: float
+    logs: list[str]
+
+    @property
+    def scores(self):
+        return self.best.makespan, self.avg, self.worst.makespan
+
+
+def run_trials(problem, sa, times, *, progress=False, verbose=False, keep_logs=False):
+    """Repeat SA on one loaded instance without resetting the caller's RNG."""
+    positive_int(times, "times")
+    best = worst = None
+    total = total_ffe = 0
+    logs = []
+
+    for i in (tqdm(range(times)) if progress else range(times)):
+        solution, epochs, ffe, _ = sa.search(problem, verbose=verbose)
+        total += solution.makespan
+        total_ffe += ffe
+        if best is None or solution.makespan < best.makespan:
+            best = solution
+        if worst is None or solution.makespan > worst.makespan:
+            worst = solution
+        if verbose or keep_logs:
+            line = (f"[Experiment {i + 1}] {solution}; epochs={epochs}; "
+                    f"ffe={ffe}; makespan={solution.makespan}")
+            if keep_logs:
+                logs.append(line)
+            if verbose:
+                print(line)
+
+    return TrialSummary(best, total / times, worst, total_ffe / times, logs)
 
 
 def main(
@@ -21,34 +59,25 @@ def main(
     verbose: bool = False,
     run_search: bool = False,
     seed: Union[int, None] = None,
+    write_schedule: Union[str, None] = None,
 ):
-    if times < 1:
-        raise ValueError("times must be positive")
+    check_output(write_schedule)
     if seed is not None:
         np.random.seed(seed)
     problem = PFSProblem(data_dir)
-    sa = SimulatedAnnealing(temperature, epoch_len, alpha, stopcriterion)
-    solutions, ffes, logs = [], [], []
-
-    for i in (range(times) if run_search else tqdm(range(times))):
-        solution, epochs, ffe, _ = sa.search(problem, verbose=verbose)
-        solutions.append(solution)
-        ffes.append(ffe)
-        if verbose or log_dir is not None:
-            line = (f"[Experiment {i + 1}] {solution}; epochs={epochs}; "
-                    f"ffe={ffe}; makespan={solution.makespan}")
-            logs.append(line)
-            if verbose:
-                print(line)
-
-    best = min(solutions, key=lambda s: s.makespan)
-    worst = max(solutions, key=lambda s: s.makespan)
-    avg = sum(s.makespan for s in solutions) / times
+    sa = SimulatedAnnealing(
+        temperature, epoch_len, alpha, stopcriterion, record_history=False
+    )
+    result = run_trials(problem, sa, times, progress=not run_search, verbose=verbose,
+                        keep_logs=log_dir is not None)
+    if write_schedule is not None:
+        problem.write_schedule(result.best, write_schedule)
+    best, avg, worst = result.scores
     summary = [
-        f"Best solution {best} has makespan {best.makespan}",
-        f"Worst solution {worst} has makespan {worst.makespan}",
+        f"Best solution {result.best} has makespan {best}",
+        f"Worst solution {result.worst} has makespan {worst}",
         f"Average makespan {avg}",
-        f"Average ffe {sum(ffes) / times}",
+        f"Average ffe {result.mean_ffe}",
     ]
     if not run_search:
         print("\n".join(summary))
@@ -59,9 +88,9 @@ def main(
         with output.open("x", encoding="utf-8") as log:
             print(f"data={data_dir}; seed={seed}; temperature={temperature}; "
                   f"stopcriterion={stopcriterion}; alpha={alpha}; epoch_len={epoch_len}",
-                  *logs, *summary, sep="\n", file=log)
+                  *result.logs, *summary, sep="\n", file=log)
 
-    return best.makespan, avg, worst.makespan
+    return result.scores
 
 
 if __name__ == "__main__":

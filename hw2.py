@@ -2,7 +2,7 @@ import fire
 import numpy as np
 from typing import Union
 
-from utils import PFSProblem
+from utils import PFSProblem, check_output, positive_int
 from SimulatedAnnealing import SimulatedAnnealing
 from MemeticAlgorithm import MemeticAlgorithm
 
@@ -27,16 +27,19 @@ def main(
     times: int = 20,
     verbose: bool = False,
     seed: Union[int, None] = None,
+    write_schedule: Union[str, None] = None,
 ):
-    if times < 1:
-        raise ValueError("times must be positive")
+    positive_int(times, "times")
+    check_output(write_schedule)
     if seed is not None:
         np.random.seed(seed)
     p = PFSProblem(data_dir)
     init_sa = SimulatedAnnealing(
-        init_sa_temperature, init_sa_epoch_len, init_sa_alpha, 1
+        init_sa_temperature, init_sa_epoch_len, init_sa_alpha, 1, record_history=False
     )
-    end_sa = SimulatedAnnealing(end_sa_temperature, end_sa_epoch_len, end_sa_alpha, 1)
+    end_sa = SimulatedAnnealing(
+        end_sa_temperature, end_sa_epoch_len, end_sa_alpha, 1, record_history=False
+    )
     ma = MemeticAlgorithm(
         p_size=population_size,
         init_k=init_k,
@@ -63,7 +66,6 @@ def main(
         results, ma_makespan_record, ma_diversity_record = ma.search(
             p, num_iter=num_iter, verbose=verbose
         )
-        results.evaluate_and_sort(problem=p)
 
         print(f"Best makespan evolution in this experiment: {ma_makespan_record}")
         print(f"Diversity evolution in this experiment: {ma_diversity_record}\n")
@@ -77,6 +79,8 @@ def main(
             worst = results[0].makespan
             worst_sol = results[0]
 
+    if write_schedule is not None:
+        p.write_schedule(best_sol, write_schedule)
     mean = np.mean(makespan_record)
     std = np.std(makespan_record)
 

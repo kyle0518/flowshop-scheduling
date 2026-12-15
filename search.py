@@ -2,7 +2,9 @@ import fire
 import numpy as np
 from tqdm.auto import tqdm
 
-from hw1 import main
+from hw1 import run_trials
+from SimulatedAnnealing import SimulatedAnnealing
+from utils import PFSProblem, csv_output, positive_int
 
 
 def search(
@@ -19,52 +21,57 @@ def search(
     search_times=10000,
     metric="avg",
     seed=None,
+    write_trials=None,
 ):
     if metric not in ("best", "avg", "worst"):
         raise ValueError("metric must be best, avg or worst")
-    if search_times < 1:
-        raise ValueError("search_times must be positive")
+    positive_int(search_times, "search_times")
+    positive_int(times, "times")
+    for name, low, high in (
+        ("epoch_len", min_epoch_len, max_epoch_len),
+        ("stopcriterion", min_stopcriterion, max_stopcriterion),
+        ("temperature", min_temperature, max_temperature),
+    ):
+        positive_int(low, f"min_{name}")
+        positive_int(high, f"max_{name}")
+        if high <= low:
+            raise ValueError(f"max_{name} must exceed min_{name}")
+    if not (0 < min_alpha <= max_alpha <= 1 and min_alpha < 1):
+        raise ValueError("Require 0 < min_alpha <= max_alpha <= 1 and min_alpha < 1")
     if seed is not None:
         np.random.seed(seed)
+
+    problem = PFSProblem(data_dir)
     best_performance = np.inf
-
-    for i in tqdm(range(search_times)):
-        param = {
-            "el": np.random.randint(min_epoch_len, max_epoch_len),
-            "al": min_alpha + np.random.rand() * (max_alpha - min_alpha),
-            "sc": np.random.randint(min_stopcriterion, max_stopcriterion),
-            "t": np.random.randint(min_temperature, max_temperature),
-        }
-
-        best, avg, worst = main(
-            data_dir=data_dir,
-            epoch_len=param["el"],
-            alpha=param["al"],
-            stopcriterion=param["sc"],
-            temperature=param["t"],
-            times=times,
-            log_dir=None,
-            verbose=False,
-            run_search=True,
-        )
-
-        if metric == "avg" and avg < best_performance:
-            best_performance = avg
-            best_param = param
-        elif metric == "best" and best < best_performance:
-            best_performance = best
-            best_param = param
-        elif metric == "worst" and worst < best_performance:
-            best_performance = worst
-            best_param = param
+    header = ("trial", "epoch_len", "alpha", "stopcriterion", "temperature",
+              "best", "avg", "worst")
+    with csv_output(write_trials, header) as emit:
+        for i in tqdm(range(search_times)):
+            param = {
+                "epoch_len": np.random.randint(min_epoch_len, max_epoch_len),
+                "alpha": min_alpha + np.random.rand() * (max_alpha - min_alpha),
+                "stopcriterion": np.random.randint(min_stopcriterion, max_stopcriterion),
+                "temperature": np.random.randint(min_temperature, max_temperature),
+            }
+            if min_alpha < max_alpha and param["alpha"] == max_alpha:
+                # Interpolation can round up, especially when the upper bound is 1.
+                param["alpha"] = float(np.nextafter(max_alpha, min_alpha))
+            sa = SimulatedAnnealing(**param, record_history=False)
+            best, avg, worst = run_trials(problem, sa, times).scores
+            if emit is not None:
+                emit((i + 1, *param.values(), best, avg, worst))
+            score = {"best": best, "avg": avg, "worst": worst}[metric]
+            if score < best_performance:
+                best_performance = score
+                best_param = param
 
     print(f"Best {metric} makespan: {best_performance}")
     print(
         f"""The best setting is
-    epoch_len={best_param['el']},
-    alpha={best_param['al']},
-    stopcriterion={best_param['sc']},
-    temperature={best_param['t']}"""
+    epoch_len={best_param['epoch_len']},
+    alpha={best_param['alpha']},
+    stopcriterion={best_param['stopcriterion']},
+    temperature={best_param['temperature']}"""
     )
 
 

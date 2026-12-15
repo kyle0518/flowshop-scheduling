@@ -1,7 +1,7 @@
 import numpy as np
 from tqdm.auto import tqdm
 
-from utils import Solution
+from utils import Solution, positive_int
 
 
 class MemeticAlgorithm:
@@ -18,7 +18,11 @@ class MemeticAlgorithm:
         end_ls=None,
         end_ls_ratio=0.2,
     ):
-        if p_size < 2 or init_k < 1 or offspring_m < 1 or not 1 <= tournament_k <= p_size:
+        positive_int(p_size, "population_size")
+        positive_int(init_k, "init_k")
+        positive_int(tournament_k, "tournament_k")
+        if (p_size < 2 or not np.isfinite(offspring_m) or offspring_m < 1
+                or tournament_k > p_size):
             raise ValueError("Invalid population, tournament or offspring size")
         if not all(0 <= p <= 1 for p in (
             crossover_prob, mutate_prob, init_ls_ratio, end_ls_ratio
@@ -31,20 +35,17 @@ class MemeticAlgorithm:
         self.crossover_prob = crossover_prob
         self.mutate_prob = mutate_prob
         self.init_ls_ratio = init_ls_ratio
-        assert (
-            init_ls is not None
-        ), "You have to assign an init_ls object with 'search(problem, init_sol=...)' method"
+        if init_ls_ratio and not callable(getattr(init_ls, "search", None)):
+            raise ValueError("Initial local search needs a search(problem, init_sol=...) method")
         self.init_ls = init_ls
         self.end_ls_ratio = end_ls_ratio
-        assert (
-            end_ls is not None
-        ), "You have to assign an end_ls object with 'search(problem, init_sol=...)' method"
+        if end_ls_ratio and not callable(getattr(end_ls, "search", None)):
+            raise ValueError("Final local search needs a search(problem, init_sol=...) method")
         self.end_ls = end_ls
 
     def search(self, problem, num_iter=10, verbose=False):
 
-        if num_iter < 1:
-            raise ValueError("num_iter must be positive")
+        positive_int(num_iter, "num_iter")
         # Initialization
         pop = Population(size=self.p_size, problem=problem, init_k=self.init_k)
         ma_makespan_record = []
@@ -63,6 +64,7 @@ class MemeticAlgorithm:
                 i, j, k = np.random.choice(problem.sol_length, 3, replace=False)
                 mutated.swap_3_mutate(i, j, k)
 
+            mutated.makespan = problem.evaluate(mutated)
             pop[index] = mutated
 
         if verbose:
@@ -70,17 +72,18 @@ class MemeticAlgorithm:
             for p in pop:
                 print(p)
 
+        if len(mutate_indices):
+            pop.sort_by_makespan()
+
         for i in tqdm(range(num_iter)):
             if verbose:
                 print(f"[Iteration {i + 1}]")
 
-            # Evaluation
-            pop.evaluate_and_sort(problem=problem)
-
+            # Survivors keep their scores until a search or mutation replaces them.
             if verbose:
                 print("After evaluation:")
                 for p in pop:
-                    print(f"Solutino: {p}\nMakespan: {p.makespan}\n\n")
+                    print(f"Solution: {p}\nMakespan: {p.makespan}\n\n")
 
             # Reproduction
             for j in range(int(pop.size // 2 * self.offspring_m)):
@@ -121,8 +124,8 @@ class MemeticAlgorithm:
 
                 pop.append(offspring_2)
 
-            # Evaluation
-            pop.evaluate_and_sort(problem=problem)
+            # Children are appended after the already evaluated parents.
+            pop.evaluate_and_sort(problem=problem, start=pop.size)
 
             if verbose:
                 print("After evaluation:")
@@ -139,14 +142,14 @@ class MemeticAlgorithm:
 
             # Local search
             # move operator should not be the same as crossover and mutation
-            for j in range(
-                self.p_size - int(self.p_size * self.end_ls_ratio), self.p_size
-            ):
+            first_changed = self.p_size - int(self.p_size * self.end_ls_ratio)
+            for j in range(first_changed, self.p_size):
                 solution, _, _, _ = self.end_ls.search(problem, init_sol=pop[j])
                 pop[j] = solution
 
             # Report the population actually returned, including local improvements.
-            pop.evaluate_and_sort(problem=problem)
+            if first_changed < self.p_size:
+                pop.evaluate_and_sort(problem=problem, start=first_changed)
             ma_makespan_record.append(pop[0].makespan)
             ma_diversity_record.append(pop.diversity)
 
@@ -164,12 +167,9 @@ class MASolution(Solution):
         self[k] = temp
 
     def insertion_mutate(self, start, end):
-        """Mutate the solution by insertion.
-        Start index sould less than end index"""
+        """Move the job at start to end, shifting the jobs in between left."""
         temp = self[start]
-        for i in range(start, end):
-            if i + 1 < len(self.sol):
-                self[i] = self[i + 1]
+        self.sol[start:end] = self.sol[start + 1:end + 1]
         self[end] = temp
 
 
@@ -181,15 +181,11 @@ class Population:
         init_k,
     ):
         # best N from kN random solutions
-        self._pop = []
         self._size = size
         self._length = problem.sol_length
-
-        temp = [MASolution(length=self._length) for i in range(self._size * init_k)]
-
-        temp.sort(key=lambda x: problem.evaluate(x))
-
-        self._pop = temp[: (self._size)]
+        self._pop = [MASolution(length=self._length) for _ in range(size * init_k)]
+        self.evaluate_and_sort(problem)
+        self.environmental_select()
 
     def __getitem__(self, key):
         return self._pop[key]
@@ -207,15 +203,19 @@ class Population:
 
     @property
     def diversity(self):
-        return len(set([p.makespan for p in self]))
+        return len({p.makespan for p in self})
 
     def append(self, p):
         self._pop.append(p)
 
-    def evaluate_and_sort(self, problem):
-        for p in self._pop:
-            p.makespan = problem.evaluate(p)
+    def evaluate_and_sort(self, problem, start=0):
+        """Rescore the changed suffix, then stably rank the whole population."""
+        for i in range(start, len(self._pop)):
+            candidate = self._pop[i]
+            candidate.makespan = problem.evaluate(candidate)
+        self.sort_by_makespan()
 
+    def sort_by_makespan(self):
         self._pop.sort(key=lambda x: x.makespan)
 
     def k_tournament(self, k):
@@ -255,5 +255,4 @@ class Population:
 
     def environmental_select(self):
         """Select the best self.size solutions to survive"""
-        # TODO: Common environmental selection
         self._pop = self._pop[: self.size]

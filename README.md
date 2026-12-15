@@ -2,7 +2,8 @@
 
 Find a job order that finishes as early as possible on a series of machines.
 Compare simulated annealing (SA) and a memetic algorithm (MA), or sample SA
-settings and rank them by their best, mean or worst run. Nine benchmark
+settings and rank them by their best, mean or worst run. Export a CSV
+timeline to see when each machine is busy and when jobs wait. Nine benchmark
 instances are included. These are heuristics: a low makespan is not a proof
 of optimality.
 
@@ -12,7 +13,8 @@ Solving**, NTNU, spring 2024. The original coursework entry points
 
 [SA flags and sample log](docs/CLI.md#simulated-annealing) ·
 [MA parameters and output](docs/CLI.md#memetic-algorithm) ·
-[Random search ranges and metrics](docs/CLI.md#random-search)
+[Random search ranges and metrics](docs/CLI.md#random-search) ·
+[CSV formats](docs/CLI.md#csv-exports)
 
 ## Run a first experiment
 
@@ -53,6 +55,27 @@ makespan is **7**, compared with **9** for order `1, 0`. Every machine uses
 the same permutation. Each job starts as soon as the job and machine are
 both free.
 
+## Inspect a schedule
+
+```sh
+python hw1.py --times=2 --seed=7 --write_schedule=logs/sa.csv
+```
+
+This saves the **best run** as 100 operations (20 jobs × 5 machines), not
+just a score. Its first two operations and last operation are:
+
+```csv
+position,job,machine,start,duration,finish
+1,14,0,0,12,12
+1,14,1,12,47,59
+20,19,4,1290,28,1318
+```
+
+Job 14 starts on machine 0 at time 0 and moves to machine 1 at time 12.
+Job 19 finishes on the last machine at **1318**, matching the printed best
+makespan. The same flag works with MA. CSV exports create missing parent
+directories and refuse to overwrite files; use a new name on the next run.
+
 ## Compare algorithms
 
 All commands accept `--data_dir`, `--times` and `--seed`. Try these short
@@ -60,14 +83,14 @@ runs before increasing the search budget:
 
 ```sh
 python hw2.py --times=1 --seed=7 --population_size=6 --num_iter=2 --init_sa_temperature=4 --end_sa_temperature=4
-python search.py --times=1 --search_times=3 --seed=7
+python search.py --times=1 --search_times=3 --seed=7 --write_trials=logs/trials.csv
 ```
 
 | Command | What to vary | What to read |
 | --- | --- | --- |
 | `hw1.py` | `--temperature`, `--stopcriterion`, `--alpha`, `--epoch_len` | Best visited order, not just the final accepted order. FFE counts the initial evaluation and one per proposed swap. |
 | `hw2.py` | `--population_size`, `--num_iter`, `--init_k`, `--tournament_k`, `--offspring_m` | Best makespan after each generation and the number of distinct makespans (not distinct permutations). |
-| `search.py` | `--search_times`, `--metric=best\|avg\|worst` | Lowest selected metric and its SA settings. The default 10,000 configurations can take a long time. |
+| `search.py` | `--search_times`, `--metric=best\|avg\|worst` | Lowest selected metric and its SA settings. `--write_trials` keeps all configurations for comparison. The default 10,000 configurations can take a long time. |
 
 SA multiplies the temperature by `alpha` after each epoch. Use positive
 temperatures, `0 < alpha < 1` and at least one swap per epoch. MA combines
@@ -88,10 +111,18 @@ python -m unittest -v
 ```
 
 The tests cover the hand-calculated example, all nine inputs, invalid data,
-an accepted uphill move, seeded CLI output, logging and parameter search.
+an accepted uphill move, seeded CLI output, logging, schedule constraints,
+parameter search and objective-call counts.
 The default evaluator is Python. When `lib/evaluate_local.so` exists the
 solver uses it instead; remove that local build to switch back. The legacy
 `lib/evaluate.so` is not loaded by default.
+
+To measure solver overhead without a compiler, run `python benchmark.py`
+**before** building the C library. See the [workloads and example
+measurements](docs/CLI.md#measuring-solver-overhead) for what the timing
+includes and how to compare revisions.
+
+## Contributing
 
 For a change to the objective or a search operator, include a small
 reproducible case, the seed and an assertion about the resulting score or
