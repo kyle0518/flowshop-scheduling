@@ -10,6 +10,10 @@ This project started as assignments for **Meta-heuristics and Problem
 Solving**, NTNU, spring 2024. The original coursework entry points
 `hw1.py` and `hw2.py` are preserved.
 
+[SA flags and sample log](docs/CLI.md#simulated-annealing) ·
+[MA parameters and output](docs/CLI.md#memetic-algorithm) ·
+[Random search ranges and metrics](docs/CLI.md#random-search)
+
 ## Run a first experiment
 
 Use Python 3.10+ (tested with 3.12). No compiler or GPU is needed. From a
@@ -72,7 +76,7 @@ initialization and after selection. Its `--init_sa_*` and `--end_sa_*`
 options set each phase's temperature, epoch length, cooling factor and
 fraction of the population searched. For random search, use matching
 `--min_*` and `--max_*` bounds for the four SA settings (upper bounds are
-exclusive). See each script's `--help` for details.
+exclusive). See the [complete CLI reference](docs/CLI.md) for defaults, examples and how to read each output.
 
 ## Verify the evaluator
 
