@@ -2,7 +2,6 @@ import numpy as np
 from tqdm.auto import tqdm
 
 from utils import Solution
-from SimulatedAnnealing import SimulatedAnnealing
 
 
 class MemeticAlgorithm:
@@ -19,6 +18,12 @@ class MemeticAlgorithm:
         end_ls=None,
         end_ls_ratio=0.2,
     ):
+        if p_size < 2 or init_k < 1 or offspring_m < 1 or not 1 <= tournament_k <= p_size:
+            raise ValueError("Invalid population, tournament or offspring size")
+        if not all(0 <= p <= 1 for p in (
+            crossover_prob, mutate_prob, init_ls_ratio, end_ls_ratio
+        )):
+            raise ValueError("Probabilities and local search ratios must lie in [0, 1]")
         self.p_size = p_size
         self.init_k = init_k
         self.tournament_k = tournament_k
@@ -38,6 +43,8 @@ class MemeticAlgorithm:
 
     def search(self, problem, num_iter=10, verbose=False):
 
+        if num_iter < 1:
+            raise ValueError("num_iter must be positive")
         # Initialization
         pop = Population(size=self.p_size, problem=problem, init_k=self.init_k)
         ma_makespan_record = []
@@ -51,9 +58,10 @@ class MemeticAlgorithm:
         for index in mutate_indices:
             ls_result, _, _, _ = self.init_ls.search(problem, init_sol=pop[index])
 
-            i, j, k = np.random.choice(problem.sol_length, 3, replace=False)
             mutated = MASolution(init_sol=ls_result)
-            mutated.swap_3_mutate(i, j, k)
+            if problem.sol_length >= 3:
+                i, j, k = np.random.choice(problem.sol_length, 3, replace=False)
+                mutated.swap_3_mutate(i, j, k)
 
             pop[index] = mutated
 
@@ -91,7 +99,7 @@ class MemeticAlgorithm:
                     print(f"Offspring 1: {offspring_1}\nOffspring 2: {offspring_2}\n")
 
                 random_num = np.random.random()
-                if random_num < self.mutate_prob:
+                if problem.sol_length >= 2 and random_num < self.mutate_prob:
                     start, end = sorted(
                         np.random.choice(problem.sol_length, 2, replace=False)
                     )
@@ -102,7 +110,7 @@ class MemeticAlgorithm:
                 pop.append(offspring_1)
 
                 random_num = np.random.random()
-                if random_num < self.mutate_prob:
+                if problem.sol_length >= 2 and random_num < self.mutate_prob:
                     start, end = sorted(
                         np.random.choice(problem.sol_length, 2, replace=False)
                     )
@@ -123,8 +131,6 @@ class MemeticAlgorithm:
 
             # Environmental selection
             pop.environmental_select()
-            ma_makespan_record.append(pop[0].makespan)
-            ma_diversity_record.append(pop.diversity)
 
             if verbose:
                 print("After environmental selection:")
@@ -136,9 +142,13 @@ class MemeticAlgorithm:
             for j in range(
                 self.p_size - int(self.p_size * self.end_ls_ratio), self.p_size
             ):
-                solution, _, _, record = self.end_ls.search(problem, init_sol=pop[j])
-                solution.makespan = record["per_ffe"][-1]
+                solution, _, _, _ = self.end_ls.search(problem, init_sol=pop[j])
                 pop[j] = solution
+
+            # Report the population actually returned, including local improvements.
+            pop.evaluate_and_sort(problem=problem)
+            ma_makespan_record.append(pop[0].makespan)
+            ma_diversity_record.append(pop.diversity)
 
         return pop, ma_makespan_record, ma_diversity_record
 
@@ -220,7 +230,7 @@ class Population:
         offspring_1 = MASolution(init_sol=self._pop[parent_id_1])
         offspring_2 = MASolution(init_sol=self._pop[parent_id_2])
 
-        if random_num < prob:
+        if self.length >= 2 and random_num < prob:
             # Randomly select two points
             point_1, point_2 = sorted(np.random.choice(self.length, 2, replace=False))
 

@@ -1,7 +1,6 @@
 import fire
 import numpy as np
 from tqdm.auto import tqdm
-from datetime import datetime
 
 from hw1 import main
 
@@ -19,7 +18,14 @@ def search(
     times=20,
     search_times=10000,
     metric="avg",
+    seed=None,
 ):
+    if metric not in ("best", "avg", "worst"):
+        raise ValueError("metric must be best, avg or worst")
+    if search_times < 1:
+        raise ValueError("search_times must be positive")
+    if seed is not None:
+        np.random.seed(seed)
     best_performance = np.inf
 
     for i in tqdm(range(search_times)):
@@ -52,9 +58,10 @@ def search(
             best_performance = worst
             best_param = param
 
+    print(f"Best {metric} makespan: {best_performance}")
     print(
-        f"""The best setting is 
-    epoch_len={best_param['el']},  
+        f"""The best setting is
+    epoch_len={best_param['el']},
     alpha={best_param['al']},
     stopcriterion={best_param['sc']},
     temperature={best_param['t']}"""

@@ -26,7 +26,12 @@ def main(
     num_iter: int = 10,
     times: int = 20,
     verbose: bool = False,
+    seed: Union[int, None] = None,
 ):
+    if times < 1:
+        raise ValueError("times must be positive")
+    if seed is not None:
+        np.random.seed(seed)
     p = PFSProblem(data_dir)
     init_sa = SimulatedAnnealing(
         init_sa_temperature, init_sa_epoch_len, init_sa_alpha, 1
@@ -47,7 +52,7 @@ def main(
 
     best = np.inf
     best_sol = None
-    worst = 0
+    worst = -np.inf
     worst_sol = None
     makespan_record = []
     diversity_record = []
@@ -75,8 +80,8 @@ def main(
     mean = np.mean(makespan_record)
     std = np.std(makespan_record)
 
-    print(f"\n\nBest solutin {best_sol} has makespan {best}")
-    print(f"Worst solutin {worst_sol} has makespan {worst}")
+    print(f"\n\nBest solution {best_sol} has makespan {best}")
+    print(f"Worst solution {worst_sol} has makespan {worst}")
     print(f"{best} / {mean}±{std} / {worst}\n")
     print(f"Makespan record: {makespan_record}")
     print(f"Diversity record: {diversity_record}")

@@ -1,68 +1,77 @@
 import ctypes
+from pathlib import Path
+
 import numpy as np
 
 
 class PFSProblem:
-    def __init__(self, input_dir, lib_dir="lib/evaluate.so"):
-        self.lib = ctypes.CDLL(lib_dir)
-        self.lib.evaluate.restype = ctypes.c_int64
-        self.lib.evaluate.argtypes = [
-            np.ctypeslib.ndpointer(dtype=np.int64, ndim=1, flags="C_CONTIGUOUS"),
-            np.ctypeslib.ndpointer(
-                dtype=np.uintp, ndim=1, flags="C"
-            ),  # np.ctypeslib.ndpointer(dtype=np.int64, ndim=2, flags="C_CONTIGUOUS"),
-            ctypes.c_int64,
-            ctypes.c_int64,
-        ]
+    """Machine-major processing times and a zero-based permutation objective."""
 
-        with open(input_dir) as input_file:
-            num_jobs, num_machines, _ = input_file.readline().split()
+    def __init__(self, input_dir, lib_dir=None):
+        with open(input_dir, encoding="utf-8-sig") as source:
+            header = source.readline().split()
+            if len(header) < 2:
+                raise ValueError("Expected 'jobs machines [name]' on the first line")
+            self.num_jobs, self.num_machines = map(int, header[:2])
+            rows = [list(map(int, line.split())) for line in source if line.strip()]
 
-            self.num_jobs = int(num_jobs)
-            self.num_machines = int(num_machines)
+        if (self.num_jobs < 1 or self.num_machines < 1
+                or len(rows) != self.num_machines
+                or any(len(row) != self.num_jobs for row in rows)):
+            raise ValueError("Expected one row per machine and one time per job")
+        if any(value < 0 for row in rows for value in row):
+            raise ValueError("Processing times must be non-negative")
+        if sum(map(sum, rows)) > np.iinfo(np.int64).max:
+            raise ValueError("Total processing time exceeds the int64 limit")
 
-            table = []
-
-            for i in range(self.num_machines):
-                table.append(list(map(int, input_file.readline().split())))
-
-            self.mj_table = np.array(table)
+        self.mj_table = np.asarray(rows, dtype=np.int64, order="C")
+        self._times_by_job = tuple(zip(*rows))
+        self._jobs = set(range(self.num_jobs))
+        # Never execute the historical, platform-specific binary from the repo.
+        # Only a locally built library or an explicitly supplied path is used.
+        self.lib = None
+        library = Path(__file__).resolve().parent / "lib" / "evaluate_local.so"
+        if lib_dir is not None or library.is_file():
+            self.lib = ctypes.CDLL(str(lib_dir if lib_dir is not None else library))
+            self.lib.evaluate.restype = ctypes.c_int64
+            self.lib.evaluate.argtypes = [
+                np.ctypeslib.ndpointer(dtype=np.int64, ndim=1, flags="C_CONTIGUOUS"),
+                np.ctypeslib.ndpointer(dtype=np.uintp, ndim=1, flags="C_CONTIGUOUS"),
+                ctypes.c_int64,
+                ctypes.c_int64,
+            ]
+            self._row_ptrs = np.array(
+                [row.ctypes.data for row in self.mj_table], dtype=np.uintp
+            )
 
     @property
     def sol_length(self):
         return self.num_jobs
 
     def evaluate(self, sol):
-        """
-        Calculate the makespan for a given solution.
-        """
-        # machine_cache = np.zeros(self.num_machines)
+        """Return the completion time of the last job on the last machine."""
+        order = np.asarray(sol.sol)
+        if (order.shape != (self.num_jobs,) or order.dtype.kind not in "iu"
+                or set(order.tolist()) != self._jobs):
+            raise ValueError("Solution must be a permutation of all zero-based job IDs")
+        if self.lib is not None:
+            makespan = self.lib.evaluate(
+                np.ascontiguousarray(order, dtype=np.int64), self._row_ptrs,
+                self.num_machines, self.num_jobs,
+            )
+            if makespan < 0:
+                raise MemoryError("Cannot allocate machine finish times")
+            return makespan
+        return self._evaluate_python(order)
 
-        # for job_id in sol:
-        #     for machine_id in range(self.num_machines):
-        #         if machine_id != 0:
-        #             machine_cache[machine_id] = (
-        #                 max(machine_cache[machine_id - 1], machine_cache[machine_id])
-        #                 + self.mj_table[machine_id, job_id]
-        #             )
-        #         else:
-        #             machine_cache[machine_id] = (
-        #                 machine_cache[machine_id] + self.mj_table[machine_id, job_id]
-        #             )
-
-        # return machine_cache[-1]
-
-        mj_table_ptr = (
-            self.mj_table.__array_interface__["data"][0]
-            + np.arange(self.mj_table.shape[0]) * self.mj_table.strides[0]
-        ).astype(np.uintp)
-
-        return self.lib.evaluate(
-            sol.sol,
-            mj_table_ptr,
-            self.num_machines,
-            self.num_jobs,
-        )
+    def _evaluate_python(self, order):
+        finish = [0] * self.num_machines
+        for job in order:
+            previous = 0
+            for machine, duration in enumerate(self._times_by_job[job]):
+                previous = max(previous, finish[machine]) + duration
+                finish[machine] = previous
+        return finish[-1]
 
 
 class Solution:

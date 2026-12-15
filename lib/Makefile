@@ -1,2 +1,4 @@
-all:
-	gcc -shared -O3 -o evaluate.so -fPIC evaluate.c
+CFLAGS ?= -O3 -Wall -Wextra
+
+evaluate_local.so: evaluate.c
+	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<

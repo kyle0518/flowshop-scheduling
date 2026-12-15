@@ -1,10 +1,12 @@
+from datetime import datetime
+from pathlib import Path
+from typing import Union
+
 import fire
 import numpy as np
-from typing import Union
 from tqdm.auto import tqdm
-from datetime import datetime
 
-from utils import PFSProblem, Solution
+from utils import PFSProblem
 from SimulatedAnnealing import SimulatedAnnealing
 
 
@@ -18,63 +20,48 @@ def main(
     log_dir: Union[str, None] = None,
     verbose: bool = False,
     run_search: bool = False,
+    seed: Union[int, None] = None,
 ):
-    p = PFSProblem(data_dir)
+    if times < 1:
+        raise ValueError("times must be positive")
+    if seed is not None:
+        np.random.seed(seed)
+    problem = PFSProblem(data_dir)
     sa = SimulatedAnnealing(temperature, epoch_len, alpha, stopcriterion)
+    solutions, ffes, logs = [], [], []
 
-    best = np.inf
-    best_sol = None
-    worst = 0
-    worst_sol = None
-    record = []
-    ffes = []
-
-    log_file = (
-        open(f"{log_dir}/{datetime.now().strftime('%Y-%m-%d %H:%M')}.txt", "w+")
-        if log_dir is not None
-        else None
-    )
-
-    p_bar = range(times) if run_search else tqdm(range(times))
-    for i in p_bar:
-        solution, search_step, ffe, _ = sa.search(p, verbose=verbose)
-        makespan = p.evaluate(solution)
-        record.append(makespan)
+    for i in (range(times) if run_search else tqdm(range(times))):
+        solution, epochs, ffe, _ = sa.search(problem, verbose=verbose)
+        solutions.append(solution)
         ffes.append(ffe)
+        if verbose or log_dir is not None:
+            line = (f"[Experiment {i + 1}] {solution}; epochs={epochs}; "
+                    f"ffe={ffe}; makespan={solution.makespan}")
+            logs.append(line)
+            if verbose:
+                print(line)
 
-        if verbose:
-            print(f"\n\nFinal solution: {solution} after {search_step} steps.")
-            print(f"ffe = {ffe}")
-            print(f"The makespan is {makespan}.")
-        if log_file is not None:
-            log_file.write(
-                f"[Experiment {i + 1}] get solution \t{solution}\t after {search_steps} steps and {ffe} ffe.\n"
-            )
-            log_file.write(f"The makespan is {makespan}.\n")
-
-        if makespan < best:
-            best = makespan
-            best_sol = solution
-        if makespan > worst:
-            worst = makespan
-            worst_sol = solution
-
-    avg = sum(record) / times
-    avg_ffe = sum(ffes) / len(ffes)
-
+    best = min(solutions, key=lambda s: s.makespan)
+    worst = max(solutions, key=lambda s: s.makespan)
+    avg = sum(s.makespan for s in solutions) / times
+    summary = [
+        f"Best solution {best} has makespan {best.makespan}",
+        f"Worst solution {worst} has makespan {worst.makespan}",
+        f"Average makespan {avg}",
+        f"Average ffe {sum(ffes) / times}",
+    ]
     if not run_search:
-        print(f"\n\nBest solutin {best_sol} has makespan {best}")
-        print(f"Worst solutin {worst_sol} has makespan {worst}")
-        print(f"Average makespan {avg}")
-        print(f"Average ffe {ffes}")
+        print("\n".join(summary))
+    if log_dir is not None:
+        directory = Path(log_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        output = directory / f"{datetime.now():%Y-%m-%d_%H-%M-%S-%f}.txt"
+        with output.open("x", encoding="utf-8") as log:
+            print(f"data={data_dir}; seed={seed}; temperature={temperature}; "
+                  f"stopcriterion={stopcriterion}; alpha={alpha}; epoch_len={epoch_len}",
+                  *logs, *summary, sep="\n", file=log)
 
-    if log_file is not None:
-        log_file.write(f"\n\nBest solutin {best_sol} has makespan {best}\n")
-        log_file.write(f"Worst solutin {worst_sol} has makespan {worst}\n")
-        log_file.write(f"Average makespan {avg_ffe}\n")
-        log_file.close()
-
-    return best, avg, worst
+    return best.makespan, avg, worst.makespan
 
 
 if __name__ == "__main__":
